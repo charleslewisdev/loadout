@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Writes the list of private repository names that guard/scan looks for in outgoing
+# text: every private repository gh can see for you, one "owner/name" per line.
+#
+#   guard/private-names
+#
+# Run it once. From then on, a scan of outgoing text rebuilds a list more than a day
+# old, so a new repository is on it by the next day. Delete the file to stop.
+# It prints counts, never names. A lookup that fails leaves the old list as it was.
+# Exit 0 written, 2 error.
+#
+# GUARD_PRIVATE_NAMES  the list's path (default ~/.config/loadout-guard/private-names)
+set -euo pipefail
+export LC_ALL=C
+list="${GUARD_PRIVATE_NAMES:-$HOME/.config/loadout-guard/private-names}"
+command -v gh >/dev/null || { echo "private-names: gh is not installed" >&2; exit 2; }
+umask 077
+mkdir -p "$(dirname "$list")"
+new=$(mktemp "$list.XXXXXX")
+trap 'rm -f "$new"' EXIT
+# On an error gh prints the response, so only its status says whether these are names.
+gh api --paginate 'user/repos?visibility=private&affiliation=owner,collaborator,organization_member&per_page=100' \
+  --jq '.[].full_name' >"$new" 2>/dev/null || { echo "private-names: gh could not list your repositories" >&2; exit 2; }
+sort -f -u -o "$new" "$new"
+total=$(grep -c . "$new" || true)
+plain=$(grep -c -v '/.*[-_.0-9]' "$new" || true)
+mv "$new" "$list"
+echo "private-names: $total private repositories listed; $plain have a one-word name, which is matched only with its owner"

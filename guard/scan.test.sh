@@ -16,6 +16,7 @@ echo 'test@localhost' >"$t/kit/guard/allowed-emails"
 printf '\\bzorblax\\b\n\\bwibble\\b\n' >"$t/deny"
 : >"$t/exceptions"
 r=$t/other
+export GUARD_PRIVATE_NAMES=$t/no-list  # never the list of whoever runs this
 g=(git -C "$r" -c user.name=t -c user.email=test@localhost -c core.hooksPath=/dev/null)
 git init -q -b main "$r"
 scan() {  # scan <args...>: sets rc, out and err from the working directory of the repo
@@ -284,5 +285,82 @@ check "it says what's missing" grep -q 'allowed-emails' <<<"$err"
 echo 'a clean line' >"$t/body.md"
 scan text "$t/body.md"
 check "text needs no allowlist" test "$rc" = 0
+
+# Private repository names: outgoing text only, from a second list that gh builds.
+echo 'test@localhost' >"$t/kit/guard/allowed-emails"
+"${g[@]}" remote add origin https://github.com/acme/own-thing.git
+printf 'acme/frobnitz-api\nacme/quuxly\nacme/own-thing\n' >"$t/names"
+env_extra=(env GUARD_PRIVATE_NAMES="$t/names")
+says() { echo "$1" >"$t/body.md"; scan text "$t/body.md"; }
+hidden() { ! grep -q -i -e frobnitz -e quuxly <<<"$err"; }
+says 'It mirrors frobnitz-api, from last week.'
+check "a private repo's name in a PR body is a finding" test "$rc" = 1
+check "it gives the list's line and withholds the name" bash -c 'grep -q "private repo name (line 1)" <<<"$1"' _ "$err"
+check "the name isn't printed" hidden
+says 'See https://github.com/Acme/Frobnitz-API/pull/3.'
+check "a link to it is a finding, whatever the case" test "$rc" = 1
+says 'Run it as `frobnitz-api`.'
+check "so is a quoted name" test "$rc" = 1
+says 'my-frobnitz-api-v2 and frobnitz-apiary are other words'
+check "a longer name that holds it is not" test "$rc" = 0
+says 'a quuxly plan'
+check "a one-word name alone is not, as it may be an ordinary word" test "$rc" = 0
+says 'the acme/quuxly plan'
+check "a one-word name with its owner is" test "$rc" = 1
+says 'own-thing ships on Friday'
+check "a repo may say its own name" test "$rc" = 0
+says 'the zorblax plan for frobnitz-api'
+check "a denylist match and a name are both reported" test "$(grep -c matches <<<"$err")" = 2
+echo 'fix: match frobnitz-api' >"$t/msg"; scan msg "$t/msg"
+check "a commit message is checked" test "$rc" = 1
+echo 'like frobnitz-api' >"$r/names.md"; "${g[@]}" add names.md; scan diff
+check "a staged line is checked" test "$rc" = 1
+"${g[@]}" commit -q -m "docs: names"; scan range HEAD~1..HEAD
+check "a pushed commit is checked" test "$rc" = 1
+"${g[@]}" reset -q --hard HEAD~1
+mkdir "$r/frobnitz-api"; echo fine >"$r/frobnitz-api/a.txt"; "${g[@]}" add .; scan diff
+check "a path that holds the name is withheld" bash -c '[[ $1 == 1 ]] && grep -q withheld <<<"$2"' _ "$rc" "$err"
+check "and not printed" hidden
+"${g[@]}" commit -q -m "chore: add"; scan --all
+check "--all leaves names alone: history is the denylist's" test "$rc" = 0
+"${g[@]}" reset -q --hard HEAD~1
+mkdir -p "$t/tree"; echo 'like frobnitz-api' >"$t/tree/log.txt"; scan --path "$t/tree"
+check "--path leaves names alone" test "$rc" = 0
+printf '# a note\n\nacme/frobnitz-api\n' >"$t/names"; says 'like frobnitz-api'
+check "comments and blank lines are skipped, and lines still count" bash -c 'grep -q "(line 3)" <<<"$1"' _ "$err"
+printf 'acme/a.b-c\n' >"$t/names"; says 'like axb-c'
+check "a dot in a name is only a dot" test "$rc" = 0
+printf 'not a repository\n' >"$t/names"; says 'fine'
+check "a line that is no repository stops the scan" test "$rc" = 2
+rm "$t/names"; says 'like frobnitz-api'
+check "with no list, nothing changes" test "$rc" = 0
+check "and nothing is said about it" bash -c '! grep -qi private <<<"$1"' _ "$err"
+
+# The list keeps itself current: a scan rebuilds one older than a day, once it exists.
+mkdir -p "$t/bin"
+cat >"$t/bin/gh" <<'SH'
+#!/usr/bin/env bash
+[[ $1 == api ]] || exit 9
+[[ -z ${STUB_FAIL:-} ]] || { echo '{"message":"boom"}'; exit 1; }
+printf 'acme/new-widget\nacme/quuxly\n'
+SH
+chmod +x "$t/bin/gh"; cp "$HERE/private-names" "$t/kit/guard/private-names"
+build() { rc=0; out=$(env PATH="$t/bin:$PATH" GUARD_PRIVATE_NAMES="$t/names" "$@" "$t/kit/guard/private-names" 2>&1) || rc=$?; }
+build env
+check "private-names writes the list" grep -q -x acme/new-widget "$t/names"
+check "only its owner can read it" test "$(stat -c %a "$t/names" 2>/dev/null || stat -f %Lp "$t/names")" = 600
+check "it says how many names are matched only with their owner, naming none" bash -c 'grep -q "2 private.* 1 " <<<"$1" && ! grep -q -e widget -e quuxly <<<"$1"' _ "$out"
+build env STUB_FAIL=1
+check "a failed lookup keeps the old list and exits 2" bash -c '[[ $1 == 2 ]] && grep -q -x acme/new-widget "$2"' _ "$rc" "$t/names"
+echo acme/frobnitz-api >"$t/names"; touch -t 202001010000 "$t/names"
+env_extra=(env PATH="$t/bin:$PATH" GUARD_PRIVATE_NAMES="$t/names")
+says 'like new-widget'
+check "a scan rebuilds an old list first" test "$rc" = 1
+echo acme/frobnitz-api >"$t/names"; says 'like new-widget'
+check "and leaves a fresh one" test "$rc" = 0
+touch -t 202001010000 "$t/names"; env_extra+=(STUB_FAIL=1); says 'like frobnitz-api'
+check "one it can't rebuild is still used" test "$rc" = 1
+check "and it says the list is old" grep -q 'could not be refreshed' <<<"$err"
+env_extra=(env)
 
 exit $fail

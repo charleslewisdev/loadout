@@ -18,6 +18,11 @@
 # a denylist line number, never the matched text; a path that matches is withheld.
 # A term inside snake_case or camelCase hides from word-boundary patterns, so the
 # denylist also runs over a copy with _ read as a space and capitals split.
+# A second private list, of private repository names (guard/private-names writes it), is
+# read for outgoing text only: text, msg, diff and range. "owner/name" matches in any
+# case, and the name alone only when it has a hyphen, dot, underscore or digit, since a
+# one-word name may be an ordinary word. A repository may say its own name. These take
+# no exceptions. With no such list, nothing is checked and nothing is said.
 # The allowlist is read from beside this script, so it can scan any repository, and
 # a missing one exits 2.
 #
@@ -33,6 +38,7 @@
 #
 # GUARD_DENYLIST            denylist path (default ~/.config/loadout-guard/denylist)
 # GUARD_EXCEPTIONS          exceptions path (default: exceptions, beside the denylist)
+# GUARD_PRIVATE_NAMES       repository names path (default ~/.config/loadout-guard/private-names)
 # GUARD_REQUIRE_DENYLIST=1  a missing denylist is a finding, not a skipped check
 # GUARD_SHOW_KEYS=1         print the exception line for each denylist finding
 set -euo pipefail
@@ -143,6 +149,29 @@ if [[ -r $exceptions ]]; then
 fi
 excepted=0
 
+# One "<line number><TAB><pattern>" per name, less this repository's own.
+: >"$tmp/names"
+: >"$tmp/names.re"
+load_names() {
+  local names="${GUARD_PRIVATE_NAMES:-$HOME/.config/loadout-guard/private-names}" bad
+  [[ -r $names ]] || return 0
+  if [[ -n $(find -L "$names" -mtime +0 2>/dev/null) ]]; then
+    GUARD_PRIVATE_NAMES=$names "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/private-names" >/dev/null 2>&1 ||
+      echo "guard: the list of private repositories at $(tilde "$names") is over a day old and could not be refreshed" >&2
+  fi
+  bad=$(awk -v own="$url" -v out="$tmp/names" '/^(#.*|[[:space:]]*)$/ { next }
+    !/^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/ { print NR; exit }
+    tolower($0) == tolower(own) { next }
+    { full = $0; name = $0; sub(/^.*\//, "", name); bare = name ~ /[-_.0-9]/
+      gsub(/\./, "[.]", full); gsub(/\./, "[.]", name)
+      print NR "\t(^|[^A-Za-z0-9_-])" (bare ? name : full) "($|[^A-Za-z0-9_-])" > out }' "$names")
+  if [[ -n $bad ]]; then
+    echo "guard: line $bad of $(tilde "$names") is not an owner/name" >&2
+    exit 2
+  fi
+  cut -f2 "$tmp/names" >"$tmp/names.re"
+}
+
 exception_key() {  # pattern, path, file holding the raw line, NUL bytes and all
   # Lengths first, so no path or line can shift into a neighbouring field.
   { printf '%s:%s:%s:%s:%s:%s:' "${#1}" "$1" "${#repo}" "$repo" "${#2}" "$2"; cat "$3"; } | perl -MDigest::SHA=sha256_hex -0777 -ne 'print sha256_hex($_)'
@@ -225,6 +254,8 @@ where() {  # line number in $tmp/where; withholds a path that matches the denyli
   path=${path%:*}
   if [[ -s $tmp/deny ]] && { grep -q -a -i -E -f "$tmp/deny" <<<"$path" || norm <<<"$path" | grep -q -a -i -E -f "$tmp/deny"; }; then
     path='(path withheld, it matches the denylist)'
+  elif [[ -s $tmp/names.re ]] && grep -q -a -i -E -f "$tmp/names.re" <<<"$path"; then
+    path='(path withheld, it holds a private repo name)'
   elif grep -q -a -E -f "$tmp/secrets" <<<"$path"; then
     path='(path withheld, it matches a secret pattern)'
   fi
@@ -266,6 +297,18 @@ check_records() {
       fi
     done < <(sort -un "$tmp/lines")
   fi
+  if [[ -s $tmp/names.re ]]; then
+    hits "$tmp/names.re" "$tmp/text" -i
+    cut -d: -f1 "$tmp/hits" >"$tmp/lines"
+    while read -r n; do
+      sed -n "${n}p" "$tmp/text" >"$tmp/line"
+      while IFS=$'\t' read -r i pat; do
+        grep -q -a -i -E -e "$pat" "$tmp/line" || continue
+        finding "private repo name (line $i) matches at $(where "$n")"
+        break
+      done <"$tmp/names"
+    done <"$tmp/lines"
+  fi
   hits "$tmp/secrets" "$tmp/text"
   while IFS=: read -r n _; do
     finding "secret pattern matches at $(where "$n")"
@@ -297,6 +340,10 @@ case "${1:-}" in
   diff | range | --all | tag)
     [[ -r $allowed ]] || { echo "guard: $(tilde "$allowed") is missing, so emails can't be checked" >&2; exit 2; }
     ;;
+esac
+
+case "${1:-}" in
+  diff | range | msg | text) load_names ;;
 esac
 
 case "${1:-}" in

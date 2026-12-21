@@ -11,6 +11,7 @@ check() {  # check <description> <condition...>
 
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+export GUARD_PRIVATE_NAMES=$t/no-list  # never the list of whoever runs this
 printf '\\bzorblax\\b\n' >"$t/deny"
 echo "a clean body" >"$t/clean.md"
 echo "the zorblax plan" >"$t/dirty.md"
