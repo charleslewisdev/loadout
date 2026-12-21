@@ -323,6 +323,8 @@ Building it taught me a few things:
 - **PR bodies skip git hooks.** `gh pr create` sends the body straight to GitHub, so the skills write it to a file and scan it with `guard/scan text` first.
 - **Transcripts carry your CLAUDE.md.** Before matching transcripts against the denylist, replace the home path with `~` and drop attachment records, which carry the injected user CLAUDE.md and any private terms in it.
 
+Private repo names get a list of their own, because the denylist can't take them. Scripts that read transcripts skip any that match the denylist, so every session that lists my repos would drop out of retros. Run `guard/private-names` once: it asks `gh` for every private repo you can see and writes the names to `~/.config/loadout-guard/private-names`. From then on, a scan of text on its way out (`text`, `msg`, `diff` and `range`) reads it, and rebuilds it when it's over a day old. `owner/name` always matches. A name alone matches only when it has a hyphen, dot, underscore or digit, because a one-word name may be an ordinary word, so keep watching for those yourself.
+
 The last check stays human, because the guard matches strings and what counts as private is a judgment. Before a repo goes public, a person reads a full-history scan that also covers what `guard/scan --all` never sees: PR titles, bodies, and comments, CI logs, and the `refs/pull/*` heads GitHub keeps after a squash merge, which go public with the repo.
 
 To scan another repo, run the guard from your loadout checkout while inside that repo:
@@ -342,7 +344,7 @@ To leave a machine clean, run `guard/scan --path ~`. It reads every file under a
 
 ### Fork the guard
 
-A fork needs its own denylist, because mine isn't published: its sources are private. Write a generator that prints one extended regex per line to `~/.config/loadout-guard/denylist`, mode 0600, in the shape of `guard/denylist.example`, plus a canary line of your own. Two skills depend on it, not only the hooks:
+A fork needs its own denylist, because mine isn't published: its sources are private. Write a generator that prints one extended regex per line to `~/.config/loadout-guard/denylist`, mode 0600, in the shape of `guard/denylist.example`, plus a canary line of your own. The list of private repo names needs only `guard/private-names`, and without it nothing changes. Two skills depend on it, not only the hooks:
 
 - **`gear-heal`** skips repo mode's transcript evidence without a readable denylist, and in both modes it stops at a local commit instead of opening a pull request.
 - **`repo-raid`** needs `$LOADOUT_REPO` and the denylist for its scan of every ref. Without the checkout it says the scan didn't run, and without the denylist the scan reports that as a finding.

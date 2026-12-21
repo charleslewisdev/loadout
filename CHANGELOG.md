@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `guard/private-names` lists the private repos `gh` can see, and `guard/scan` finds those names in outgoing text: `text`, `msg`, `diff` and `range`. The list lives outside the repo, rebuilds itself daily, and stays out of retros. A one-word name matches only with its owner. With no list, nothing changes. (#53)
+
 ## 0.13.1, 2026-11-03
 
 ### Added

@@ -307,8 +307,10 @@ retro_evidence_test() {
   t=$(mktemp -d)
   mkdir -p "$t/cfg/projects/-w-app"
   printf '\\bzorblax\\b\n' >"$t/deny"
+  # A private repo's name is only for guard/scan: a transcript that holds one still counts.
+  mkdir -p "$t/.config/loadout-guard" && echo acme/frobnitz-api >"$t/.config/loadout-guard/private-names"
   local ts; ts=$(date -u +%FT%TZ)
-  for c in '"no, fix project_zorblax.md instead"' '"do not rename ZorblaxClient"' '"notes say\\nzorblax here"' '"do not touch the config, use env vars instead"'; do
+  for c in '"no, fix project_zorblax.md instead"' '"do not rename ZorblaxClient"' '"notes say\\nzorblax here"' '"do not touch the config, use env vars instead"' '"stop pinning frobnitz-api there"'; do
     printf '{"type":"user","uuid":"%s","sessionId":"%s","timestamp":"%s","entrypoint":"cli","message":{"role":"user","content":%s}}\n' \
       "$RANDOM$RANDOM" "$RANDOM" "$ts" "$c" >"$t/cfg/projects/-w-app/$RANDOM.jsonl"
   done
@@ -371,6 +373,7 @@ retro_evidence_test() {
   if grep -q 'no transcripts' <<<"$mout"; then echo "a project with many transcripts reported none"; return 1; fi
   ((rc == 0)) || { echo "retro-evidence exited $rc"; return 1; }
   grep -q 'use env vars instead' <<<"$out" || { echo "the correction is missing"; return 1; }
+  grep -q 'stop pinning frobnitz-api there' <<<"$out" || { echo "a transcript naming a private repo was skipped"; return 1; }
   grep -q 'open branch papercut/check-test' <<<"$out" || { echo "the papercut branch is missing"; return 1; }
   if grep -q -i 'zorblax' <<<"$out"; then echo "a withheld term was printed"; return 1; fi
 }
